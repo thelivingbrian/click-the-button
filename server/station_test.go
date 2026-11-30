@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -25,7 +24,7 @@ func testStation(t *testing.T) *Station {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.db.Close() })
-	for _, kind := range []string{"one", "tug", "pulse", "contest", "scale", "stars", "heat"} {
+	for _, kind := range []string{"one", "tug", "contest", "scale", "stars", "heat"} {
 		p := preset(kind)
 		p.ID = kind
 		b, _ := json.Marshal(p)
@@ -80,34 +79,138 @@ func TestDurableClicksIdentityAndRetry(t *testing.T) {
 	}
 }
 
-func TestPulseDecayPeakAndFrozenExport(t *testing.T) {
+func TestScaleOneVotePerBrowserAndLiveControls(t *testing.T) {
+	s := testStation(t)
+	first, second := testGuest(t, s), testGuest(t, s)
+	now := time.Now().UnixMilli()
+	handler := s.routes()
+	get := func(path string, session Session) string {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, requestWithSession("GET", path, "", session))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rr.Code, rr.Body.String())
+		}
+		return rr.Body.String()
+	}
+	if body := get("/poll/scale", first); !strings.Contains(body, `action="/poll/scale/click/9"`) {
+		t.Fatal("rating controls missing")
+	}
+	if err := s.click("scale", first, 9, "first-rating", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.click("scale", first, 9, "first-rating", now); err != nil {
+		t.Fatal("retry failed", err)
+	}
+	if err := s.click("scale", first, 0, "another-rating", now); !errors.Is(err, errVoted) {
+		t.Fatal("second rating accepted", err)
+	}
+	if err := s.click("scale", second, 0, "other-browser", now); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.poll("scale")
+	if err != nil || p.Total() != 2 || p.Average() != "5.5" {
+		t.Fatal(p, err)
+	}
+	for _, path := range []string{"/poll/scale", "/live?poll=scale"} {
+		body := get(path, first)
+		if strings.Contains(body, `action="/poll/scale/click/`) || !strings.Contains(body, "Your vote is recorded") {
+			t.Fatalf("%s still offers a vote or lacks receipt", path)
+		}
+	}
+}
+
+func TestExistingScaleVotesBecomeBallots(t *testing.T) {
 	s := testStation(t)
 	v := testGuest(t, s)
 	now := time.Now().UnixMilli()
-	if err := s.click("pulse", v, 0, "spark-one", now); err != nil {
+	if err := s.click("scale", v, 4, "old-rating", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.click("pulse", v, 0, "spark-two", now+30000); err != nil {
+	if _, err := s.db.Exec("DELETE FROM ballots WHERE poll='scale'"); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := s.poll("pulse")
-	if math.Abs(p.EnergyTotal()-1.5) > 0.00001 || p.Peak != 1.5 || p.PeakAt != now+30000 {
+	if err := s.initializeEvents(now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.initializeEvents(now); err != nil {
+		t.Fatal("migration is not repeatable", err)
+	}
+	if err := s.click("scale", v, 3, "new-rating", now); !errors.Is(err, errVoted) {
+		t.Fatal("previous rater could vote again", err)
+	}
+	p, _ := s.poll("scale")
+	if p.Total() != 1 {
 		t.Fatal(p)
 	}
-	if err := s.archive("pulse", now+60000); err != nil {
+}
+
+func TestStarControlsAndRetiredPulse(t *testing.T) {
+	s := testStation(t)
+	v := testGuest(t, s)
+	rr := httptest.NewRecorder()
+	s.routes().ServeHTTP(rr, requestWithSession("GET", "/poll/stars", "", v))
+	body := rr.Body.String()
+	if rr.Code != http.StatusOK || strings.Count(body, `<svg aria-hidden="true" viewBox="0 0 24 24">`) != 5 || !strings.Contains(body, `aria-label="5 stars"`) {
+		t.Fatal("star controls missing", rr.Code, body)
+	}
+	now := time.Now().UnixMilli()
+	if err := s.click("stars", v, 4, "star-rating-1", now); err != nil {
 		t.Fatal(err)
 	}
-	p, _ = s.poll("pulse")
-	if p.EnergyTotal() != 0.75 || p.Peak != 1.5 || p.Total() != 2 {
-		t.Fatal(p)
+	if err := s.click("stars", v, 0, "star-rating-2", now); err != nil {
+		t.Fatal("star ratings should still be repeatable", err)
 	}
-	p.decay(now + 90000)
-	if p.EnergyTotal() != 0.75 {
-		t.Fatal("archived energy decayed")
+	p := newEvent("pulse", "A legacy pulse event", []string{"Spark"}, now)
+	board, err := s.board(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ID, p.Scope, p.Ends = "legacy-pulse", "community", board.Poll.Ends+eventWeek
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("INSERT INTO polls(id,status,state) VALUES(?,'live',?)", p.ID, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.click(p.ID, v, 0, "retired-pulse", now); err == nil {
+		t.Fatal("retired pulse accepted a click")
+	}
+	rr = httptest.NewRecorder()
+	s.routes().ServeHTTP(rr, requestWithSession("GET", "/poll/"+p.ID, "", v))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "format has been retired") || strings.Contains(rr.Body.String(), `action="/poll/legacy-pulse/click/`) {
+		t.Fatal("retired pulse controls visible", rr.Code, rr.Body.String())
+	}
+	admin := testAccount(t, s, "pulse-moderator")
+	if _, err := s.db.Exec("UPDATE accounts SET role='admin' WHERE id=?", admin.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.moderate(admin, "nominate", p.ID, now); err == nil {
+		t.Fatal("retired pulse was nominated")
+	}
+}
+
+func TestFrozenExport(t *testing.T) {
+	s := testStation(t)
+	v := testGuest(t, s)
+	now := time.Now().UnixMilli()
+	if err := s.click("contest", v, 0, "click-one", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.click("contest", v, 0, "click-two", now+30000); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.archive("contest", now+60000); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.poll("contest")
+	if p.Total() != 2 {
+		t.Fatal(p)
 	}
 	var before, after []byte
 	var digest string
-	if err := s.db.QueryRow("SELECT payload,sha256 FROM archives WHERE poll='pulse'").Scan(&before, &digest); err != nil {
+	if err := s.db.QueryRow("SELECT payload,sha256 FROM archives WHERE poll='contest'").Scan(&before, &digest); err != nil {
 		t.Fatal(err)
 	}
 	hash := sha256.Sum256(before)
@@ -121,29 +224,29 @@ func TestPulseDecayPeakAndFrozenExport(t *testing.T) {
 	if len(a.History) != 2 || a.Poll.Status != "archived" {
 		t.Fatal(a)
 	}
-	if err := s.archive("pulse", now+120000); err != nil {
+	if err := s.archive("contest", now+120000); err != nil {
 		t.Fatal(err)
 	}
-	s.db.QueryRow("SELECT payload FROM archives WHERE poll='pulse'").Scan(&after)
+	s.db.QueryRow("SELECT payload FROM archives WHERE poll='contest'").Scan(&after)
 	if !bytes.Equal(before, after) {
 		t.Fatal("repeat archive changed export")
 	}
-	if err := s.click("pulse", v, 0, "late-click", now+120000); !errors.Is(err, errClosed) {
+	if err := s.click("contest", v, 0, "late-click", now+120000); !errors.Is(err, errClosed) {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("UPDATE archives SET payload='oops' WHERE poll='pulse'"); err == nil {
+	if _, err := s.db.Exec("UPDATE archives SET payload='oops' WHERE poll='contest'"); err == nil {
 		t.Fatal("archive mutated")
 	}
-	id, err := s.rematch("pulse")
+	id, err := s.rematch("contest")
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := s.rematch("pulse")
+	again, err := s.rematch("contest")
 	if err != nil || id != again {
 		t.Fatal("rematch retry", err)
 	}
 	next, _ := s.poll(id)
-	if next.Parent != "pulse" || next.Total() != 0 || next.Peak != 0 || next.Status != "live" {
+	if next.Parent != "contest" || next.Total() != 0 || next.Status != "live" {
 		t.Fatal(next)
 	}
 }
@@ -230,7 +333,7 @@ func TestRestartKeepsResultsAndArchives(t *testing.T) {
 func TestPagesRenderAndRetiredEndpointsRejectWrites(t *testing.T) {
 	s := testStation(t)
 	handler := s.routes()
-	for _, path := range []string{"/", "/archive", "/studio", "/poll/tug", "/poll/pulse", "/poll/stars", "/poll/heat", "/poll/scale", "/poll/one", "/poll/contest"} {
+	for _, path := range []string{"/", "/archive", "/studio", "/poll/tug", "/poll/stars", "/poll/heat", "/poll/scale", "/poll/one", "/poll/contest"} {
 		rr := httptest.NewRecorder()
 		handler.ServeHTTP(rr, httptest.NewRequest("GET", path, nil))
 		if rr.Code != 200 || !strings.Contains(rr.Body.String(), "</html>") {

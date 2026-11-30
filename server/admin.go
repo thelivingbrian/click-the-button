@@ -307,7 +307,7 @@ func unavailableCandidate(db queryRower, ballot, candidate string) (bool, error)
 	if err = json.Unmarshal(ballotRaw, &b); err != nil {
 		return false, err
 	}
-	return !nominated || p.Scope != "community" || p.Status != "live" || p.Ends <= b.Ends, nil
+	return !nominated || p.Kind == "pulse" || p.Scope != "community" || p.Status != "live" || p.Ends <= b.Ends, nil
 }
 func (s *Station) visibleEvent(w http.ResponseWriter, r *http.Request, id string) bool {
 	hidden, err := hiddenEvent(s.db, id)

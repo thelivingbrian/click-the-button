@@ -29,7 +29,7 @@ func nominateEvent(tx *sql.Tx, candidate Poll, now int64) error {
 	if err := json.Unmarshal(raw, &ballot); err != nil {
 		return err
 	}
-	if candidate.Scope != "community" || candidate.Status != "live" || candidate.Ends <= ballot.Ends || now >= ballot.Ends {
+	if candidate.Kind == "pulse" || candidate.Scope != "community" || candidate.Status != "live" || candidate.Ends <= ballot.Ends || now >= ballot.Ends {
 		return errors.New("A nominee must stay open beyond the current main event's deadline")
 	}
 	hidden, err := hiddenEvent(tx, candidate.ID)
@@ -76,7 +76,7 @@ func (s *Station) showParticipationPrompt(session Session) (bool, error) {
 }
 
 func (s *Station) nominationState(p Poll) (nominated, eligible bool, err error) {
-	if p.Scope != "community" || p.Status != "live" {
+	if p.Kind == "pulse" || p.Scope != "community" || p.Status != "live" {
 		return false, false, nil
 	}
 	var mainEnds int64

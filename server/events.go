@@ -23,7 +23,7 @@ type Discussion struct {
 // Formats describe abilities, not seeded community activity.
 func formats() []Poll {
 	var result []Poll
-	for _, kind := range []string{"one", "contest", "tug", "pulse", "scale", "stars"} {
+	for _, kind := range []string{"one", "contest", "tug", "scale", "stars"} {
 		p := preset(kind)
 		p.Title = p.KindLabel()
 		p.Subtitle = p.Rule()
@@ -71,6 +71,12 @@ func (s *Station) initializeEvents(now int64) error {
 		return err
 	}
 	if err = s.initializeAccounts(); err != nil {
+		return err
+	}
+	// Earlier scale ratings were repeatable and did not create ballots.
+	if _, err = s.db.Exec(`INSERT OR IGNORE INTO ballots(poll,session)
+ SELECT DISTINCT a.poll,a.session FROM actions a JOIN polls p ON p.id=a.poll
+ WHERE p.status='live' AND json_extract(p.state,'$.kind')='scale'`); err != nil {
 		return err
 	}
 	tx, err := s.db.Begin()
@@ -350,7 +356,7 @@ func (s *Station) createEvent(session Session, kind, title, options string, now 
 		return "", errors.New("Choose an available event format.")
 	}
 	var choices []string
-	if kind == "one" || kind == "contest" || kind == "tug" || kind == "pulse" {
+	if kind == "one" || kind == "contest" || kind == "tug" {
 		seen := map[string]bool{}
 		for _, option := range strings.Split(options, "\n") {
 			option = strings.TrimSpace(option)
@@ -367,9 +373,6 @@ func (s *Station) createEvent(session Session, kind, title, options string, now 
 		min, max := 2, 8
 		if kind == "tug" {
 			max = 2
-		}
-		if kind == "pulse" {
-			min, max = 1, 1
 		}
 		if len(choices) < min || len(choices) > max {
 			return "", fmt.Errorf("This format needs %d–%d options, one per line.", min, max)

@@ -59,6 +59,7 @@
       if (response.ok) {
         delete form.dataset.request;
         if (form.hasAttribute('data-comment')) form.reset();
+        if (form.hasAttribute('data-single-vote')) button.blur();
       }
       delete form.dataset.pending;
       await refresh();
@@ -73,7 +74,7 @@
     document.getElementById('fixed-options').hidden = !fixed;
     const options = document.getElementById('options');
     options.required = !fixed;
-    document.getElementById('options-help').textContent = kind === 'pulse' ? 'Use one button label.' : kind === 'tug' ? 'Use exactly two options.' : 'Use 2–8 unique options.';
+    document.getElementById('options-help').textContent = kind === 'tug' ? 'Use exactly two options.' : 'Use 2–8 unique options.';
   }
   document.querySelectorAll('input[name="kind"]').forEach(input => input.addEventListener('change', configureFormat));
   configureFormat();
