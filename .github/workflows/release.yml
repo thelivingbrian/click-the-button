@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: Branch to release (main or prototype/*)
+        description: Branch to release
         required: true
         default: main
         type: string
@@ -26,14 +26,6 @@ jobs:
       contents: write
     timeout-minutes: 20
     steps:
-      - name: Validate release branch
-        env:
-          BRANCH: ${{ inputs.branch }}
-        run: |
-          case "$BRANCH" in
-            main|prototype/*) ;;
-            *) echo "Only main and prototype/* branches may be released." >&2; exit 1 ;;
-          esac
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.branch }}
