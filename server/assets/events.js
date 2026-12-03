@@ -59,7 +59,8 @@
       if (response.ok) {
         delete form.dataset.request;
         if (form.hasAttribute('data-comment')) form.reset();
-        if (form.hasAttribute('data-single-vote')) button.blur();
+        // Live results skip refreshing while they contain focus.
+        if (form.hasAttribute('data-release-focus')) button.blur();
       }
       delete form.dataset.pending;
       await refresh();
