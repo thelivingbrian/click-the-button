@@ -180,7 +180,6 @@ func (s *Station) board(session Session) (Page, error) {
 	if d.Poll, err = s.poll(mainID); err != nil {
 		return d, err
 	}
-	d.Poll.decay(time.Now().UnixMilli())
 	if d.Next, err = s.poll(nextID); err != nil {
 		return d, err
 	}
@@ -247,7 +246,6 @@ func (s *Station) detail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	p.decay(time.Now().UnixMilli())
 	if p.Scope == "selection" && p.Status == "live" && v.AccountID == "" {
 		http.Error(w, "Sign in to vote for the next main event", 403)
 		return
@@ -360,7 +358,6 @@ func (s *Station) live(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			d.Discussion, err = s.comments(id)
 		}
-		d.Poll.decay(time.Now().UnixMilli())
 		d.Session, d.Mode = v, "detail"
 		if err == nil {
 			d.ShowNextInvite, err = s.showParticipationPrompt(v)
@@ -560,7 +557,7 @@ func (m LegacyManifest) Total() int64        { return m.Final.ClicksA + m.Final.
 func (m LegacyManifest) CutoffMillis() int64 { return m.CutoffUnix * 1000 }
 
 func (s *Station) hasVoted(p Poll, v Session) (bool, error) {
-	if p.Kind != "one" {
+	if p.Kind != "one" && p.Kind != "scale" {
 		return false, nil
 	}
 	var count int

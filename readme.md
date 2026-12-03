@@ -2,7 +2,7 @@
 
 Weekly interactive events, built with Go and SQLite. The homepage contains one
 main event, its temporary discussion, the ballot for next week's main event, and
-community submissions. Seven fixed interaction formats are available at `/create`.
+community submissions. Five fixed interaction formats are available at `/create`.
 
 ## Run locally
 
@@ -62,9 +62,10 @@ not create duplicate rounds.
 ## Participation and accounts
 
 Anyone with a browser session can interact with open main and community events
-and post discussion. The Poll format accepts one ballot per browser session;
-clearing cookies permits another vote. The other formats support repeated
-interactions, with a shared token-bucket cooldown of eight initial interactions
+and post discussion. Poll and 1–10 scale formats accept one ballot per browser
+session; clearing cookies permits another vote. Existing scale interactions are
+retained, and browsers that previously rated cannot vote again. The other formats support repeated interactions. All formats share a
+token-bucket cooldown of eight initial interactions
 and four replenished per second. Each event displays its specific rules.
 
 Only an authenticated account can submit community events or vote on the next
@@ -148,7 +149,7 @@ an operational retention policy when choosing how long old copies should remain.
 ## Routes and archives
 
 - `/`: current event, discussion, next-event ballot, and community events.
-- `/create`: Poll, click contest, tug of war, pulse, 1–10 scale, and star rating
+- `/create`: Poll, click contest, tug of war, 1–10 scale, and star rating
   formats, plus the community submission form.
 - `/poll/{id}`: an individual event and its current or frozen results.
 - `/archive`: closed event results.
@@ -164,7 +165,9 @@ Old live click, stream, and metric endpoints return 410 Gone.
 The upgrade preserves existing prototype rows and immutable archives in
 `station.db`, but hides old demo events from the homepage and public archive list.
 New databases do not seed them. Their existing direct URLs and exports continue
-to work. The original `data/clicks.db` is never opened by the new event system.
+to work. Existing pulse events are retired: results remain accessible, but new
+interactions and nominations are disabled. The original `data/clicks.db` is
+never opened by the new event system.
 
 Cats vs. Dogs reads `data/legacy/manifest.json`; downloads serve the frozen
 `history.json`. Each archive identifies its production or synthetic provenance.
@@ -179,9 +182,8 @@ legacy process. Keep the original database and an off-host copy of the archive.
 
 ## Production releases
 
-In GitHub **Actions → Release production → Run workflow**, use the workflow from
-`main`, then enter an approved source branch in **branch**: `main` or a
-`prototype/*` branch.
+In GitHub **Actions → Release production → Run workflow**, choose the workflow
+from any branch, then enter the source branch to release in **branch**.
 The workflow tests the selected commit, builds a Linux amd64 binary, and publishes
 a `production-*` release with the commit ID and SHA-256 checksum. The droplet
 checks GitHub every two minutes, creates a verified SQLite backup, switches the

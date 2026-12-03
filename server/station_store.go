@@ -109,22 +109,12 @@ func (p Poll) KindLabel() string {
 }
 func (p Poll) Rule() string {
 	return map[string]string{
-		"contest": "Pick a side. Repeat clicks welcome.", "pulse": "Every tap adds energy. Energy halves every 30 seconds.",
+		"contest": "Pick a side. Repeat clicks welcome.", "pulse": "This format has been retired. Previous results are preserved.",
 		"tug":   "Pull left or right. Every click shifts the balance of all pulls.",
-		"scale": "Choose 1–10. Repeat ratings welcome; the average includes every click.",
+		"scale": "Choose 1–10. One vote per browser. Earlier ratings may include repeats.",
 		"stars": "Give 1–5 stars. Repeat ratings welcome; every rating counts.",
 		"one":   "One vote per browser.",
 		"heat":  "Choose a square to add heat. Repeat clicks welcome; heat is cumulative."}[p.Kind]
-}
-func (p *Poll) decay(now int64) {
-	if p.Kind != "pulse" || p.Status != "live" {
-		return
-	}
-	elapsed := math.Max(0, float64(now-p.Updated)/1000)
-	for i := range p.Energy {
-		p.Energy[i] *= math.Exp2(-elapsed / 30)
-	}
-	p.Updated = now
 }
 
 type Session struct {
@@ -187,10 +177,6 @@ func preset(kind string) Poll {
 		p.Title = "Where are we headed?"
 		p.Subtitle = "A little push. A collective direction."
 		p.Options = []string{"Take it slow", "Go all out"}
-	case "pulse":
-		p.Title = "Keep the station glowing"
-		p.Subtitle = "A small spark becomes a shared moment."
-		p.Options = []string{"Add a little energy"}
 	case "contest":
 		p.Title = "What’s the soundtrack?"
 		p.Subtitle = "Two moods. As many clicks as you feel."
@@ -251,7 +237,6 @@ func (s *Station) list(status string) ([]Poll, error) {
 		if err = json.Unmarshal(b, &p); err != nil {
 			return nil, err
 		}
-		p.decay(time.Now().UnixMilli())
 		result = append(result, p)
 	}
 	return result, rows.Err()
@@ -304,6 +289,9 @@ func (s *Station) click(id string, session Session, choice int, requestID string
 	if p.Status != "live" || (p.Ends > 0 && now >= p.Ends) {
 		return errClosed
 	}
+	if p.Kind == "pulse" {
+		return errors.New("Pulse events have been retired.")
+	}
 	if p.Scope == "selection" && actual.AccountID == "" {
 		return errSignIn
 	}
@@ -350,7 +338,7 @@ func (s *Station) click(id string, session Session, choice int, requestID string
 	if tokens < 1 {
 		return errCooldown
 	}
-	if p.Kind == "one" {
+	if p.Kind == "one" || p.Kind == "scale" {
 		if err = tx.QueryRow("SELECT count(*) FROM ballots WHERE poll=? AND session=?", id, session.ID).Scan(&exists); err != nil {
 			return err
 		}
@@ -361,15 +349,10 @@ func (s *Station) click(id string, session Session, choice int, requestID string
 			return err
 		}
 	}
-	p.decay(now)
 	p.Counts[choice]++
 	p.Energy[choice]++
 	p.Updated = now
 	p.Version++
-	if p.Kind == "pulse" && p.EnergyTotal() > p.Peak {
-		p.Peak = p.EnergyTotal()
-		p.PeakAt = now
-	}
 	b, err = json.Marshal(p)
 	if err != nil {
 		return err
@@ -429,7 +412,6 @@ func archiveTx(tx *sql.Tx, id string, now int64) error {
 	if p.Status == "archived" {
 		return nil
 	}
-	p.decay(now)
 	p.Status = "archived"
 	p.Closed = now
 	p.Version++
