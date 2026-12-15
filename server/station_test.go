@@ -370,3 +370,63 @@ func TestArchivePageHasNoLiveSubscription(t *testing.T) {
 		t.Fatal(rr.Body.String())
 	}
 }
+
+func TestArchiveIndexOmitsRoundsWithoutInteractions(t *testing.T) {
+	s := testStation(t)
+	now := time.Now().UnixMilli()
+	for _, fixture := range []struct {
+		id, kind, scope string
+		active          bool
+	}{
+		{"empty-ballot", "one", "selection", false},
+		{"empty-event", "tug", "community", false},
+		{"voted-ballot", "one", "selection", true},
+		{"played-event", "tug", "community", true},
+	} {
+		p := preset(fixture.kind)
+		p.ID, p.Scope = fixture.id, fixture.scope
+		if fixture.scope == "selection" {
+			for _, title := range p.Options {
+				candidate := preset("tug")
+				candidate.Title = title
+				p.Candidates = append(p.Candidates, candidate)
+			}
+		}
+		if fixture.active {
+			p.Counts[0] = 1
+		}
+		state, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec("INSERT INTO polls(id,status,state) VALUES(?,'live',?)", p.ID, state); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.archive(p.ID, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := s.routes()
+	get := func(path string) string {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s: got HTTP %d", path, response.Code)
+		}
+		return response.Body.String()
+	}
+	index := get("/archive")
+	for _, id := range []string{"empty-ballot", "empty-event"} {
+		if strings.Contains(index, `href="/archive/`+id+`"`) {
+			t.Errorf("archive index listed %s", id)
+		}
+		get("/archive/" + id)
+		get("/archive/" + id + "/export")
+	}
+	for _, id := range []string{"voted-ballot", "played-event"} {
+		if !strings.Contains(index, `href="/archive/`+id+`"`) {
+			t.Errorf("archive index omitted %s", id)
+		}
+	}
+}

@@ -436,12 +436,15 @@ func (s *Station) archiveIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	var visible []Poll
 	for _, p := range polls {
+		if p.Scope == "" || p.Total() == 0 {
+			continue
+		}
 		hidden, e := hiddenEvent(s.db, p.ID)
 		if e != nil {
 			http.Error(w, "Could not load archive", 500)
 			return
 		}
-		if p.Scope != "" && !hidden {
+		if !hidden {
 			visible = append(visible, p)
 		}
 	}
